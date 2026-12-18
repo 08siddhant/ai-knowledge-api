@@ -1,7 +1,13 @@
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import AsyncMock
 
+import pytest
+from google.genai.errors import APIError
+
 from app.models import Bookmark, BookmarkStatus
-from app.services import processing
+from app.services import ai, processing
 from app.services.ai import AIResult
 from app.services.scraper import ScrapedPage
 from tests.conftest import API_KEY, FakeSession
@@ -66,3 +72,58 @@ async def test_process_bookmark_saves_ai_summary_and_tags(monkeypatch):
     assert bookmark.summary == "A short summary. It has two sentences."
     assert bookmark.tags == ["python", "fastapi", "web"]
     assert session.commits == 1
+
+
+async def test_database_timeout_returns_503(client, fake_session, monkeypatch):
+    monkeypatch.setattr(fake_session, "get", AsyncMock(side_effect=TimeoutError()))
+
+    response = await client.delete("/bookmarks/1", headers={"x-api-key": API_KEY})
+
+    assert response.status_code == 503
+    assert "unavailable" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("first_status", "expected_calls"),
+    [(503, 2), (404, 1)],
+    ids=["temporary-error-is-retried", "permanent-error-is-not"],
+)
+async def test_gemini_retry(monkeypatch, first_status, expected_calls):
+    """Run the real SDK against a local server that fails once, then succeeds."""
+    answer = json.dumps({"summary": "Fine.", "tags": ["Python", "python", "api"]})
+    calls = []
+
+    class FakeGemini(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            calls.append(self.path)
+            if len(calls) == 1:
+                status, body = first_status, {"error": {"code": first_status, "message": "no"}}
+            else:
+                content = {"role": "model", "parts": [{"text": answer}]}
+                status, body = 200, {"candidates": [{"content": content}]}
+            data = json.dumps(body).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), FakeGemini)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", f"http://127.0.0.1:{server.server_port}")
+    try:
+        if expected_calls == 2:
+            result = await ai.generate_summary_and_tags("Title", "Text")
+            assert result.tags == ["python", "api"]
+        else:
+            with pytest.raises(APIError):
+                await ai.generate_summary_and_tags("Title", "Text")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert len(calls) == expected_calls

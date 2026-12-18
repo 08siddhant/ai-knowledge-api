@@ -35,7 +35,16 @@ async def generate_summary_and_tags(title: str | None, text: str) -> AIResult:
     if not settings.gemini_api_key:
         raise RuntimeError("GEMINI_API_KEY is not configured")
 
-    client = genai.Client(api_key=settings.gemini_api_key)
+    client = genai.Client(
+        api_key=settings.gemini_api_key,
+        http_options=types.HttpOptions(
+            timeout=int(settings.gemini_timeout_seconds * 1000),  # milliseconds, per attempt
+            # Retries only temporary errors (rate limits, 5xx, timeouts), not bad keys or models.
+            retry_options=types.HttpRetryOptions(
+                attempts=settings.gemini_max_attempts, initial_delay=1.0, max_delay=10.0
+            ),
+        ),
+    )
     response = await client.aio.models.generate_content(
         model=settings.gemini_model,
         contents=PROMPT.format(title=title or "(none)", text=text),

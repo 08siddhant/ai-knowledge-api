@@ -10,6 +10,11 @@ class Settings(BaseSettings):
     api_secret_key: str
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_timeout_seconds: float = 30.0
+    gemini_max_attempts: int = 3
+    db_connect_timeout_seconds: float = 20.0
+    db_command_timeout_seconds: float = 10.0
+    db_startup_attempts: int = 4
     scrape_timeout_seconds: float = 15.0
     max_scraped_chars: int = 12000
 

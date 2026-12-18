@@ -1,5 +1,7 @@
 # AI Knowledge API
 
+[![Tests](https://github.com/08siddhant/ai-knowledge-api/actions/workflows/tests.yml/badge.svg)](https://github.com/08siddhant/ai-knowledge-api/actions/workflows/tests.yml)
+
 A FastAPI service for saving bookmarks. When you save a URL it is stored immediately with
 `status="processing"`; a background task then scrapes the page and asks Gemini
 (`gemini-3.5-flash-lite` by default, set via `GEMINI_MODEL`) for a 2–3 sentence summary and 3–5 lowercase tags.
@@ -70,7 +72,11 @@ curl "http://localhost:8000/bookmarks?tag=python"
 ```
 
 A bookmark moves to `completed` once the summary and tags are saved, or to `failed` if
-scraping or the Gemini call errors.
+scraping or the Gemini call errors. Temporary Gemini errors (rate limits, 5xx, timeouts) are
+retried first, up to 3 attempts in total.
+
+If the database is asleep or unreachable, requests return `503` after a timeout (20 seconds
+to connect, 10 seconds per query) instead of hanging.
 
 ## Tests
 
@@ -79,4 +85,8 @@ pytest -v
 ```
 
 The tests replace the database session and the Gemini/scraper calls with fakes, so they run
-without PostgreSQL or an API key.
+without PostgreSQL or an API key. GitHub Actions runs them on every push and pull request.
+
+## License
+
+[MIT](LICENSE)
